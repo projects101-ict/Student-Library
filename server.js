@@ -1,49 +1,68 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
+const mysql = require('mysql2');
 
 const app = express();
 const PORT = 3000;
 
-// Serve static frontend files from the "public" folder
+// 1. Connect to MySQL Database
+const db = mysql.createPool({
+    host: 'localhost',
+    user: 'root',      // Default XAMPP username
+    password: '',      // Default XAMPP password is empty
+    database: 'bellstech_portal',
+    waitForConnections: true,
+    connectionLimit: 10
+});
+
+// Middleware to parse form data text fields (like course codes)
+app.use(express.urlencoded({ extended: true }));
 app.use(express.static('public'));
-// Allow access to the uploads folder for downloading files
 app.use('/uploads', express.static('uploads'));
 
-// Configure where and how files are saved
+// 2. Configure Multer File Storage
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, 'uploads/');
     },
     filename: (req, file, cb) => {
-        // Keeps the original file name
-        cb(null, file.originalname);
+        cb(null, Date.now() + '-' + file.originalname); // Adds timestamp to prevent duplicate names
     }
 });
-
 const upload = multer({ storage: storage });
 
-// Route 1: Handle File Upload
+// 3. Route: Handle File Upload & Save metadata to Database
 app.post('/upload', upload.single('schoolFile'), (req, res) => {
     if (!req.file) {
         return res.status(400).send('No file uploaded.');
     }
-    // Redirect back to the homepage after successful upload
-    res.redirect('/');
+
+    const filename = req.file.filename;
+    const courseCode = req.body.courseCode.toUpperCase().trim(); // Collects course code from form
+
+    const sql = "INSERT INTO school_files (filename, course_code) VALUES (?, ?)";
+    db.query(sql, [filename, courseCode], (err, result) => {
+        if (err) {
+            console.error("Database error:", err);
+            return res.status(500).send("Error saving to database.");
+        }
+        res.redirect('/'); // Refresh homepage to show new file
+    });
 });
 
-// Route 2: Get the list of all uploaded files
+// 4. Route: Fetch files from Database instead of scanning the folder
 app.get('/files', (req, res) => {
-    const uploadsFolder = path.join(__dirname, 'uploads');
-    fs.readdir(uploadsFolder, (err, files) => {
+    const sql = "SELECT * FROM school_files ORDER BY upload_date DESC";
+    db.query(sql, (err, results) => {
         if (err) {
-            return res.status(500).json({ error: 'Failed to scan files' });
+            console.error("Database error:", err);
+            return res.status(500).json({ error: "Database fetch failed" });
         }
-        res.json(files);
+        res.json(results); // Sends database rows back to frontend
     });
 });
 
 app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+    console.log(`BellsTech Backend running on http://localhost:${PORT}`);
 });
